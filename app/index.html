@@ -615,6 +615,12 @@
   .trade-row-pnl.win { color: var(--green); }
   .trade-row-pnl.loss { color: var(--red); }
   .trade-row-pnl.breakeven { color: var(--amber); }
+  .trade-row.copied { margin-bottom: 12px; box-shadow: 0 5px 0 -1px var(--surface-2), 0 6px 0 -1px var(--border-strong); }
+  .trade-row.copied .trade-row-left { flex-wrap: wrap; row-gap: 5px; }
+  .copy-leg { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border: 1px solid var(--border-strong); border-radius: 8px; background: rgba(0,0,0,0.22); font-size: 11.5px; color: var(--ink-dim); white-space: nowrap; }
+  .copy-leg b { font-family: var(--font-mono); font-weight: 700; }
+  .copy-leg b.win { color: var(--green); } .copy-leg b.loss { color: var(--red); }
+  :root[data-theme="light"] .copy-leg { background: var(--surface-2); }
   .trade-row-export { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--border); background: transparent; color: var(--ink-dim); font-size: 11px; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; transition: border-color var(--transition), color var(--transition); }
   .trade-row-export:hover { border-color: var(--border-strong); color: var(--ink); }
 
@@ -3139,7 +3145,7 @@
       <div class="settings-col">
       <div class="card" id="aj-card" hidden>
         <div class="cal-card-head"><h3>Auto journal <span class="head-note">TradeSea</span></h3></div>
-        <p class="aj-text">Trades on the accounts you tick are logged for you as they close, with a picture of the TradeSea chart. Only trades over $100 profit or loss (after fees) are logged, and breakevens are skipped. Your notes stay blank for you to fill in.</p>
+        <p class="aj-text">Trades on the accounts you tick are logged for you as they close, with a picture of the TradeSea chart. Only trades over $100 profit or loss (after fees) are logged, and breakevens are skipped. Your notes stay blank for you to fill in. The same trade copied across accounts is logged once, with the results added together.</p>
         <div class="aj-status"><span class="aj-dot" id="aj-dot"></span><span id="aj-status">Checking TradeSea…</span></div>
         <div class="lq-tools"><button type="button" class="btn small" id="aj-open">Open TradeSea</button>
           <button type="button" class="btn ghost small" id="aj-refresh">Refresh accounts</button></div>
@@ -4626,7 +4632,8 @@
       screenshot: currentScreenshot || null,
       autoTrade: editingId ? (entries.find(x => x.id === editingId) || {}).autoTrade || null : null,
       bgPhotoIndex: editingId ? (entries.find(x => x.id === editingId) || {}).bgPhotoIndex || 0 : 0,
-      createdAt: editingId ? (entries.find(x => x.id === editingId) || {}).createdAt || Date.now() : Date.now()
+      createdAt: editingId ? (entries.find(x => x.id === editingId) || {}).createdAt || Date.now() : Date.now(),
+      updatedAt: Date.now()
     };
     const isNewEntry = !editingId;
     flySavedCard(entry);
@@ -5413,14 +5420,19 @@
         </div>
       </div>`;
   }
+  // copy trades: one journal entry holding a "leg" per account that took the same trade
+  const copyLegs = e => (e.autoTrade && e.autoTrade.legs && e.autoTrade.legs.length > 1 ? e.autoTrade.legs : null);
+  const shortAccount = name => String(name || '').split('-').pop();
+  const signedMoney = v => (v > 0 ? '+' : v < 0 ? '-' : '') + fmtMoney(Math.abs(v));
   function tradeRowHTML(e, sel) {
     const resultLabel = e.result === 'breakeven' ? 'BE' : e.result === 'win' ? 'Win' : 'Loss';
     return `
-        <div class="trade-row${sel ? ' sel' : ''}${e.id === flashTradeId ? ' flash ' + e.result : ''}" data-row="${e.id}" tabindex="0">
+        <div class="trade-row${copyLegs(e) ? ' copied' : ''}${sel ? ' sel' : ''}${e.id === flashTradeId ? ' flash ' + e.result : ''}" data-row="${e.id}" tabindex="0">
           <div class="trade-row-left">
             <span class="trade-row-date">${fmtDateShort(e.date)}</span>
             <span class="trade-row-symbol">${e.symbol ? escapeHtml(e.symbol) : 'Untitled trade'}</span>
             <span class="trade-row-tags">${[e.session ? sessionLabel(e.session) : '', e.setupType ? setupTypeLabel(e.setupType) : ''].filter(Boolean).join(' · ')}</span>
+            ${(copyLegs(e) || []).map(l => `<span class="copy-leg" title="Copy trade · ${escapeHtml(l.account)} · ${l.qty} contract${l.qty === 1 ? '' : 's'}">${escapeHtml(shortAccount(l.account))}<b class="${l.pnl >= 0 ? 'win' : 'loss'}">${signedMoney(l.pnl)}</b></span>`).join('')}
           </div>
           <div class="trade-row-right">
             <span class="badge ${e.result}">${resultLabel}</span>
@@ -10322,6 +10334,7 @@
   // TradeSea only gives executions per market, so the markets you trade are checked in turn.
   const AJ_KEY = 'lvd_autojournal';           // { tracked: {accountId: bool}, since: {accountId: ms}, markets: [] }
   const AJ_SEEN_KEY = 'lvd_autojournal_seen'; // trade ids already handled (logged or skipped)
+  const AJ_COPY_WINDOW = 10; // seconds: how close two accounts' fills must be to count as one copy trade
   const AJ_MIN_PNL = 100;                     // smaller wins/losses (and breakevens) aren't logged
   const AJ_EXCHANGE = { NQ: 'CME', MNQ: 'CME', ES: 'CME', MES: 'CME', RTY: 'CME', M2K: 'CME', '6E': 'CME', M6E: 'CME', '6B': 'CME', '6J': 'CME', '6A': 'CME',
     YM: 'CBOT', MYM: 'CBOT', ZB: 'CBOT', ZN: 'CBOT', ZF: 'CBOT', GC: 'COMEX', MGC: 'COMEX', SI: 'COMEX', SIL: 'COMEX', HG: 'COMEX', MHG: 'COMEX',
@@ -10333,6 +10346,9 @@
     const t = e.autoTrade;
     const tm = s => new Date(s * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     const pts = Math.round(t.points * 100) / 100;
+    const legs = copyLegs(e);
+    if (legs) return `Copy trade on ${legs.length} accounts · ${t.side === 'long' ? 'Long' : 'Short'} ${e.symbol} · ${t.entryPrice} → ${t.exitPrice} (${pts >= 0 ? '+' : ''}${pts} pts) · ${tm(t.entryTime)}–${tm(t.exitTime)} · `
+      + legs.map(l => `${shortAccount(l.account)}: ${l.qty} contract${l.qty === 1 ? '' : 's'}, ${signedMoney(l.pnl)}`).join(' · ');
     return `${t.side === 'long' ? 'Long' : 'Short'} ${t.qty} ${e.symbol} · ${t.entryPrice} → ${t.exitPrice} (${pts >= 0 ? '+' : ''}${pts} pts) · ${tm(t.entryTime)}–${tm(t.exitTime)} · ${t.account}`;
   }
 
@@ -10444,7 +10460,10 @@
         const recent = Date.now() - t.exitTime * 1000 < 3 * 60 * 1000;
         const worth = Math.abs(t.pnl) > AJ_MIN_PNL && !sigSeen(acc, t) && !alreadyLogged(acc, t);
         const shot = worth && recent ? await Promise.race([ts.capture(), new Promise(r => setTimeout(() => r(null), 10000))]) : null;
-        if (logTrade(acc, root, t, shot)) showToast(`Logged ${root} ${t.pnl > 0 ? 'win +' : 'loss -'}${fmtMoney(Math.abs(t.pnl))} from TradeSea. Add your notes when you're ready`);
+        const logged = logTrade(acc, root, t, shot);
+        if (logged) showToast(copyLegs(logged)
+          ? `${root} copy trade: ${signedMoney(logged.pnl)} across ${copyLegs(logged).length} accounts`
+          : `Logged ${root} ${t.pnl > 0 ? 'win +' : 'loss -'}${fmtMoney(Math.abs(t.pnl))} from TradeSea. Add your notes when you're ready`);
       }
     }
 
@@ -10453,14 +10472,42 @@
     const sig = (acc, sec, qty) => 'sig:' + acc.id.slice(0, 24) + '|' + sec + '|' + qty;
     function sigSeen(acc, t) { for (let d = -2; d <= 2; d++) if (seen.has(sig(acc, Math.round(t.exitTime) + d, t.qty))) return true; return false; }
     function markSig(acc, t) { seen.add(sig(acc, Math.round(t.exitTime), t.qty)); }
+    const legsOf = x => x.autoTrade.legs || [{ account: x.autoTrade.account, qty: x.autoTrade.qty, pnl: x.pnl, fees: x.autoTrade.fees, entryTime: x.autoTrade.entryTime, exitTime: x.autoTrade.exitTime }];
     function alreadyLogged(acc, t) {
-      return entries.some(x => x.autoTrade && x.autoTrade.account === acc.name && x.autoTrade.qty === t.qty && Math.abs(x.autoTrade.exitTime - t.exitTime) <= 2);
+      return entries.some(x => x.autoTrade && legsOf(x).some(l => l.account === acc.name && l.qty === t.qty && Math.abs(l.exitTime - t.exitTime) <= 2));
+    }
+    // A copy trade is the same market and direction on another account, opened and closed within
+    // AJ_COPY_WINDOW seconds. Contract counts can differ (a copier can scale them).
+    function copyOf(acc, root, t) {
+      const gap = x => Math.abs(x.autoTrade.entryTime - t.entryTime) + Math.abs(x.autoTrade.exitTime - t.exitTime);
+      return entries.filter(x => x.autoTrade && x.symbol === root && x.autoTrade.side === (t.dir > 0 ? 'long' : 'short')
+          && Math.abs(x.autoTrade.entryTime - t.entryTime) <= AJ_COPY_WINDOW && Math.abs(x.autoTrade.exitTime - t.exitTime) <= AJ_COPY_WINDOW
+          && !legsOf(x).some(l => l.account === acc.name))
+        .sort((a, b) => gap(a) - gap(b))[0] || null;
     }
     // t: { id, dir, qty, entryPrice, exitPrice, entryTime, exitTime (seconds), points, pnl (after fees), fees }
     function logTrade(acc, root, t, shot) {
       const skip = sigSeen(acc, t) || alreadyLogged(acc, t) || Math.abs(t.pnl) <= AJ_MIN_PNL;
       markSig(acc, t); saveSeen();
-      if (skip || entries.some(x => x.id === t.id)) return false;
+      if (skip || entries.some(x => x.id === t.id || (x.autoTrade && legsOf(x).some(l => l.id === t.id)))) return false;
+      const leg = { id: t.id, account: acc.name, qty: t.qty, pnl: Math.round(t.pnl * 100) / 100, fees: Math.round((t.fees || 0) * 100) / 100, entryTime: t.entryTime, exitTime: t.exitTime };
+      const original = copyOf(acc, root, t);
+      if (original) {
+        // add this account's result to the entry already there; your notes stay as they are
+        const legs = [...legsOf(original), leg].sort((a, b) => a.account.localeCompare(b.account));
+        const pnl = Math.round(legs.reduce((s, l) => s + l.pnl, 0) * 100) / 100;
+        const merged = Object.assign({}, original, {
+          pnl, result: pnl > 0 ? 'win' : pnl < 0 ? 'loss' : 'breakeven',
+          screenshot: original.screenshot || shot || null,
+          autoTrade: Object.assign({}, original.autoTrade, { legs, fees: Math.round(legs.reduce((s, l) => s + (l.fees || 0), 0) * 100) / 100 }),
+          updatedAt: Date.now()
+        });
+        entries = entries.map(x => x.id === original.id ? merged : x);
+        saveEntries();
+        renderDashboard();
+        if (activeTab === 'entries') renderEntries();
+        return merged;
+      }
       entries.push({
         id: t.id,
         date: ajDate(t.entryTime),
@@ -10474,14 +10521,14 @@
         screenshot: shot || null,
         autoTrade: { source: 'TradeSea', account: acc.name, side: t.dir > 0 ? 'long' : 'short', qty: t.qty,
           entryPrice: Math.round(t.entryPrice * 100) / 100, exitPrice: Math.round(t.exitPrice * 100) / 100,
-          entryTime: t.entryTime, exitTime: t.exitTime, points: t.points, fees: Math.round((t.fees || 0) * 100) / 100 },
+          entryTime: t.entryTime, exitTime: t.exitTime, points: t.points, fees: leg.fees, legs: [leg] },
         bgPhotoIndex: 0,
         createdAt: Date.now()
       });
       saveEntries();
       renderDashboard();
       if (activeTab === 'entries') renderEntries();
-      return true;
+      return entries[entries.length - 1];
     }
 
     // Compass (TradeSea's own journal) has finished trades by date: used to bring in your earlier
